@@ -80,6 +80,7 @@ function sizeEquals(a: GumSize, b: GumSize): boolean {
 
 // Children are reconciled separately; host-only bindings never affect geometry.
 function equal_source_props(a: GumHostProps, b: GumHostProps): boolean {
+  if (a.disabled !== b.disabled && (a.click || a.hover || a.enter || a.leave)) return false
   const keys = Object.keys(a).filter(key => !is_host_prop(key))
   return keys.length === Object.keys(b).filter(key => !is_host_prop(key)).length
     && keys.every(key => Object.hasOwn(b, key) && Object.is(a[key], b[key]))

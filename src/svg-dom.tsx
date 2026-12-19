@@ -1,9 +1,10 @@
-import { createContext, memo, useContext, useId, useLayoutEffect, useMemo, useRef } from 'react'
+import { createContext, memo, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { SVGProps } from 'react'
+import { create_picker } from '@gum-jsx/core'
 import type { Drawing, Fragment, Placement, PixelRect, RectRadii, PathCommand } from '@gum-jsx/core'
 import { prepare_render, output_number_formatter, path_data, rect_path, svg_font_family } from '@gum-jsx/core/output'
 import type { GumBindings, GumRenderOptions, GumSnapshot } from './types'
-import { occurrence_handle } from './interaction'
+import { local_point, occurrence_handle } from './interaction'
 import type { GumHandle } from './interaction'
 import type { BrowserFonts } from './fonts'
 
@@ -158,12 +159,24 @@ function Scene({ fragment, background, title, idPrefix = 'gum', precision,
   const prefix = `${idPrefix}-${root_id}`
   const output = useMemo(() => make_output(precision, prefix, fonts), [precision, prefix, fonts])
   const prepared = useMemo(() => prepare_render(fragment), [fragment])
+  // Only committed renders can change the active scene. Keep hover across redraws.
+  const [picker] = useState(() => create_picker(fragment))
+  useLayoutEffect(() => picker.update(fragment), [fragment, picker])
   const n = output.number
   const { width, height } = fragment.size
   if (!/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(idPrefix)) throw new TypeError('SVG idPrefix must be an identifier')
   return <Bindings.Provider value={bindings}>
     <svg xmlns="http://www.w3.org/2000/svg" width={n(width)} height={n(height)}
       viewBox={`0 0 ${n(width)} ${n(height)}`} overflow="hidden" className={className} style={style}
+      onClick={event => {
+        if (!picker.interactive || event.defaultPrevented) return
+        const point = local_point(event.currentTarget, event)
+        if (point) picker.click(point)
+      }}
+      onPointerMove={event => {
+        if (picker.interactive && !event.defaultPrevented) picker.move(local_point(event.currentTarget, event))
+      }}
+      onPointerLeave={() => picker.move(null)} onPointerCancel={() => picker.move(null)}
       textAnchor="start" fontWeight={400} fontStyle="normal" xmlSpace="preserve">
       {title !== undefined && <title>{title}</title>}
       {background !== undefined && <rect width={n(width)} height={n(height)} fill={background} />}

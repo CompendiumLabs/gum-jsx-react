@@ -92,6 +92,21 @@ pass each frame's fragment. Call core `render_svg` separately when exporting.
 
 ## Interaction and retained DOM
 
+Use `click` to select marks by Gum geometry. The callback receives a Gum hit
+with page and local coordinates. A batch reports the original item index.
+
+```tsx
+<GUM.Points points={ports} point_size={px(8)}
+  click={({ index }) => selectPort(ports[index])} />
+<GUM.Polyline points={route} hit_padding={px(6)} click={() => selectRoute(route)} />
+```
+
+`<Gum>` and `<GumFragment>` dispatch `click`, `enter`, `hover` and `leave`
+on the topmost eligible target using the same picker as the GPU canvas.
+Use React's `onClick` for the native SVG event and `onKeyDown` for keyboard
+activation. If both click handlers are present, the SVG handler runs first
+and can call `preventDefault()` to suppress Gum dispatch.
+
 `<Gum>` renders fragments as React SVG nodes. Keyed sources retain their groups,
 focus, and pointer capture across movement and sibling reordering. Unchanged
 fragments skip drawing conversion; their path strings are weakly cached.
@@ -152,10 +167,10 @@ have several placements and therefore several handles; an object ref cannot
 represent that relationship. Ref callbacks attach after DOM commit and clean up
 on removal, callback replacement, and unmount (including Strict Mode replay).
 
-Interaction initially belongs to elements that survive as layout boundaries.
+DOM bindings belong to elements that survive as layout boundaries.
 Inline `Span` contents and generated items inside `Points`/map batches do not get
-individual handlers or handles. Wrap authored items in separate elements when
-those items need independent interaction. The scene is a separate React root:
+individual DOM handles. Use the `index` on a `Points` or `Bars` hit to select
+one item. The scene is a separate React root:
 application Context providers do not automatically cross into it. Pass values as
 props or place providers inside `<Gum>`; output events bubble through the SVG DOM,
 not through the authored component ancestry.

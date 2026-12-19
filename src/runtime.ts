@@ -118,7 +118,10 @@ function toGumProps(props: GumHostProps, container: GumContainer): Record<string
   const result: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(props)) {
     if (is_host_prop(key) || key === GUM_CONSTRUCTOR_PROP) continue
-    result[toGumKey(key)] = toGumValue(value, container)
+    // Event callbacks receive hits directly and never return JSX for conversion.
+    if (key === 'click' || key === 'enter' || key === 'hover' || key === 'leave') {
+      if (!props.disabled) result[key] = value
+    } else result[toGumKey(key)] = toGumValue(value, container)
   }
   return result
 }
