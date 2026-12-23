@@ -22,6 +22,7 @@
     "@gum-jsx/core": "2.1.0",
     "@gum-jsx/math": "2.1.0",
     "@gum-jsx/maps": "2.1.0",
+    "@gum-jsx/net": "2.1.0",
     "commander": "^14.0.3",
     "react-reconciler": "^0.34.0",
     "@types/react-reconciler": "0.33.0"

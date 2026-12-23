@@ -8,6 +8,7 @@ import { Circle as GumCircle, px } from '@gum-jsx/core'
 import * as core from '@gum-jsx/core'
 import * as math from '@gum-jsx/math'
 import * as maps from '@gum-jsx/maps'
+import * as net from '@gum-jsx/net'
 import { createGumComponent, createGumRoot, GUM } from '../src/index'
 import Scene from './component'
 import { assert_retention } from './retention'
@@ -21,12 +22,12 @@ function runCli(args: string[]) {
 }
 
 function assertPrimitives() {
-  const elements = Object.entries({ ...core, ...math, ...maps })
+  const elements = Object.entries({ ...core, ...math, ...maps, ...net })
     .filter(([, value]) => typeof value === 'function'
       && value.prototype instanceof core.Element && value !== math.MathElement)
     .map(([name]) => name)
   assert.deepEqual(Object.keys(GUM).sort(), elements.sort(),
-    'GUM must include every public concrete core, math, and maps element')
+    'GUM must include every public concrete core, math, maps, and net element')
   assert.equal(typeof Circle, 'function')
   assert.equal(typeof Latex, 'function')
   assert.ok('MathRow' in GUM)

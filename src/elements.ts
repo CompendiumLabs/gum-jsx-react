@@ -7,7 +7,6 @@ import {
   HStack, VStack, Spacer, Grid,
   Group,
   Graph,
-  Node, Edge, Network,
   Overlay, TransformBox, Rotate, Attach,
   Polyline, Spline, RoundedLine, Segments, Arc, Fill, HFill, VFill,
   Arrow, ArrowHead, Ray, Points,
@@ -27,6 +26,7 @@ import {
   Phantom, Smash, Lap, Enclose, RaiseBox, VCenter, Pmb,
 } from '@gum-jsx/math'
 import { GeoMap } from '@gum-jsx/maps'
+import { Node, Edge, Network, Cluster, Flow } from '@gum-jsx/net'
 import type { GumElementConstructor } from './types'
 
 // Refer to the exported constructors by name in declarations, including classes
@@ -36,7 +36,9 @@ type ElementExports<Module> = {
     ? Exclude<K, 'Element' | 'MathElement'> : never]: Module[K]
 }
 type DefaultElements = ElementExports<typeof import('@gum-jsx/core')>
-  & ElementExports<typeof import('@gum-jsx/math')> & ElementExports<typeof import('@gum-jsx/maps')>
+  & ElementExports<typeof import('@gum-jsx/math')>
+  & ElementExports<typeof import('@gum-jsx/maps')>
+  & ElementExports<typeof import('@gum-jsx/net')>
 
 // Keep the supported names explicit. Besides giving GUM useful property types,
 // this avoids accidentally treating exported helpers as element constructors.
@@ -49,7 +51,7 @@ const DEFAULT_ELEMENTS: DefaultElements = Object.freeze({
   HStack, VStack, Spacer, Grid,
   Group,
   Graph, GeoMap,
-  Node, Edge, Network,
+  Node, Edge, Network, Cluster, Flow,
   Overlay, TransformBox, Rotate, Attach,
   Polyline, Spline, RoundedLine, Segments, Arc, Fill, HFill, VFill,
   Arrow, ArrowHead, Ray, Points,
