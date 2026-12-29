@@ -5,9 +5,9 @@ import { createContext, type ReactNode } from 'react'
 import { LayoutPass, make_size, type Fragment, type Size, type ThemeName } from '@gum-jsx/core'
 import { createMathFonts } from '@gum-jsx/math'
 
-import { renderContainer, export_svg, publish_snapshot } from './runtime'
+import { renderContainer, export_svg, publish_snapshot, same_data, update_props } from './runtime'
 import {
-  appendChild, createHostInstance, createHostText, insertBefore, removeChild, is_host_prop, is_binding_prop, mark_dirty, mark_bindings,
+  appendChild, createHostInstance, createHostText, insertBefore, removeChild, mark_dirty,
 } from './types'
 import type {
   GumContainer,
@@ -78,14 +78,6 @@ function sizeEquals(a: GumSize, b: GumSize): boolean {
   return aw === bw && ah === bh
 }
 
-// Children are reconciled separately; host-only bindings never affect geometry.
-function equal_source_props(a: GumHostProps, b: GumHostProps): boolean {
-  if (a.disabled !== b.disabled && (a.click || a.hover || a.enter || a.leave)) return false
-  const keys = Object.keys(a).filter(key => !is_host_prop(key))
-  return keys.length === Object.keys(b).filter(key => !is_host_prop(key)).length
-    && keys.every(key => Object.hasOwn(b, key) && Object.is(a[key], b[key]))
-}
-
 function report_error(container: GumContainer, error: unknown): void {
   container.renderError = error
   container.onError?.(error)
@@ -131,16 +123,11 @@ const hostConfig: any = {
   prepareUpdate: (_instance: GumHostInstance, _type: string, oldProps: GumHostProps, newProps: GumHostProps) =>
     isEqualProps(oldProps, newProps) ? null : newProps,
   commitUpdate: (instance: GumHostInstance, _type: string, _oldProps: GumHostProps, newProps: GumHostProps) => {
-    const changed = !equal_source_props(instance.props, newProps)
-    const bindings = Object.keys({ ...instance.props, ...newProps })
-      .some(key => is_binding_prop(key) && !Object.is(instance.props[key], newProps[key]))
-    instance.props = newProps
-    if (bindings) mark_bindings(instance)
-    if (changed) mark_dirty(instance)
+    update_props(instance, newProps)
   },
   commitTextUpdate: (textInstance: GumHostText, _oldText: string, newText: string) => {
     textInstance.text = newText
-    mark_dirty(textInstance)
+    mark_dirty(textInstance, false)
   },
   appendChild,
   appendChildToContainer: appendChild,
@@ -151,7 +138,7 @@ const hostConfig: any = {
   clearContainer: (container: GumContainer) => {
     for (const child of container.rootChildren) child.parent = null
     container.rootChildren = []
-    container.dirty = true
+    mark_dirty(container)
     return false
   },
   preparePortalMount: NOOP,
@@ -238,7 +225,7 @@ export function createGumRoot(options: GumRootOptions = {}): GumRoot {
     pass: new LayoutPass({ fonts: { value: fonts, version: fonts.version ?? 0 } }),
     props,
     rootChildren: [],
-    listeners: new Set(), bindings_dirty: true,
+    listeners: new Set(), bindings_dirty: true, targets: new Map(),
     currentSize: make_size(),
     dirty: true,
     generation: 0, values: new WeakMap(), created: 0, reused: 0,
@@ -254,12 +241,13 @@ export function createGumRoot(options: GumRootOptions = {}): GumRoot {
       if (key === 'size' && value === undefined) value = 500
       const previous = container[key]
       const same = key === 'size' ? sizeEquals(previous as GumSize, value as GumSize)
-        : key === 'props' ? isEqualProps(previous as GumHostProps ?? {}, value as GumHostProps ?? {})
+        : key === 'props' ? same_data(previous ?? {}, value ?? {})
         : Object.is(previous, value)
       if (same) continue
       Object.assign(container, { [key]: value })
       if (key === 'elements') {
         container.generation++
+        container.bindings_dirty = true
         container.values = new WeakMap()
       }
       container.dirty = true

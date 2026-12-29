@@ -1,18 +1,18 @@
 import { Children, type ReactElement, type ReactNode } from 'react'
 import {
   Element as GumElement,
-  Group,
+  Group, HitRef, bind_hits,
   exact,
   make_request,
   px,
   layout_element,
   render_svg,
 } from '@gum-jsx/core'
-import type { PageProps } from '@gum-jsx/core'
+import type { Fragment, HitProps, PageProps } from '@gum-jsx/core'
 
 import { DEFAULT_ELEMENTS } from './elements'
 import { GUM_CONSTRUCTOR_PROP } from './primitives'
-import { is_host_prop, is_binding_prop } from './types'
+import { is_host_prop, is_binding_prop, mark_bindings, mark_dirty } from './types'
 import type {
   GumContainer,
   GumBindings,
@@ -69,6 +69,58 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null
 }
 
+// Geometry needs to know whether the instance opts into hit testing.
+const hit_events = ['click', 'drag', 'pointer', 'enter', 'leave', 'hover']
+function has_events(props: GumHostProps): boolean {
+  return !props.disabled && hit_events.some(key => props[key] !== undefined)
+}
+
+// JSX often recreates the same lengths, coordinates and alignment pairs.
+// Preserve identity semantics for constructors, handlers and embedded JSX.
+export function same_data(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false
+    for (let i = 0; i < a.length; i++) {
+      if ((i in a) !== (i in b) || !same_data(a[i], b[i])) return false
+    }
+    return true
+  }
+  if (!isPlainObject(a) || !isPlainObject(b) || '$$typeof' in a || '$$typeof' in b) return false
+  const keys = Object.keys(a), next = Object.keys(b)
+  return keys.length === next.length && keys.every((key, i) => key === next[i] && same_data(a[key], b[key]))
+}
+
+// React reconciles children separately. Only changes to the Gum source
+// invalidate the chain of ancestor elements.
+export function update_props(instance: GumHostInstance, next: GumHostProps): void {
+  const old = instance.props
+  let source = false, bindings = false, events = false
+  function changed(key: string) {
+    if (is_binding_prop(key)) bindings = true
+    else if (hit_events.includes(key)) events = true
+    else if (!source && !is_host_prop(key)) {
+      source = !instance.builtin || !Object.hasOwn(old, key) || !Object.hasOwn(next, key)
+        || !same_data(old[key], next[key])
+    }
+  }
+  for (const key in old) {
+    if (key !== 'children' && (!Object.is(old[key], next[key]) || !Object.hasOwn(next, key))) changed(key)
+  }
+  for (const key in next) if (key !== 'children' && !Object.hasOwn(old, key)) changed(key)
+  if (bindings) instance.bindings = undefined
+  if (events) instance.events = undefined
+  if (events || old.disabled !== next.disabled) {
+    const active = has_events(next)
+    // Adding or removing a target changes geometry. A custom constructor
+    // can also use the callback itself to decide what to build.
+    if (active !== has_events(old) || (active && events && !instance.target)) source = true
+  }
+  instance.props = next
+  if (source) mark_dirty(instance, events || bindings)
+  else if (events || bindings) mark_bindings(instance)
+}
+
 // Props such as ticks and legends nest elements inside arrays and records.
 // Untouched data keeps its identity, so lengths and plain values pass through as-is.
 function convert_value(value: unknown, container: GumContainer): unknown {
@@ -114,17 +166,21 @@ function reactChildrenToGum(children: ReactNode, container: GumContainer): (GumE
     .filter((child): child is GumElement | string => child != null)
 }
 
-function toGumProps(props: GumHostProps, container: GumContainer): Record<string, unknown> {
+function toGumProps(props: GumHostProps, container: GumContainer, target?: HitRef): Record<string, unknown> {
   const result: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(props)) {
     if (is_host_prop(key) || key === GUM_CONSTRUCTOR_PROP) continue
     // Event callbacks receive hits directly and never return JSX for conversion.
-    if (key === 'click' || key === 'enter' || key === 'hover' || key === 'leave') {
-      if (!props.disabled) result[key] = value
+    if (hit_events.includes(key)) {
+      if (!props.disabled && !target) result[key] = value
     } else result[toGumKey(key)] = toGumValue(value, container)
   }
+  if (target) result.hit_ref = target
   return result
 }
+
+// Custom constructors may use callbacks to build their children.
+const primitives = new Set<GumElementConstructor>(Object.values(DEFAULT_ELEMENTS))
 
 function instanceToGum(instance: GumHostInstance, container: GumContainer): GumElement {
   if (instance.element && instance.generation === container.generation) {
@@ -132,7 +188,13 @@ function instanceToGum(instance: GumHostInstance, container: GumContainer): GumE
     return instance.element
   }
   const constructor = getGumConstructor(container, instance.type, instance.props)
-  const props = { ...toGumProps(instance.props, container), source_key: instance.source_key }
+  instance.builtin = primitives.has(constructor)
+  const target = instance.builtin && has_events(instance.props)
+    && !instance.props.hit_ref && !instance.props['hit-ref']
+  if (Boolean(instance.target) !== Boolean(target)) container.bindings_dirty = true
+  instance.target = target ? instance.target ?? new HitRef() : undefined
+  if (!target) instance.events = undefined
+  const props = { ...toGumProps(instance.props, container, instance.target), source_key: instance.source_key }
   const children = instance.children
     .map(child => toGumChild(child, container))
     .filter((child): child is GumElement | string => child != null)
@@ -178,10 +240,8 @@ export function renderContainer(container: GumContainer): void {
   })
   const laid_out = performance.now()
   const after = container.pass.stats
-  container.currentFragment = fragment
-  container.currentSvg = undefined
   // Legacy string callbacks explicitly request serialization. DOM subscribers do not.
-  const svg = container.onRender ? export_svg(container) : undefined
+  const svg = container.onRender ? to_svg(container, fragment) : undefined
   const stats = Object.freeze({
     render: (container.stats?.render ?? 0) + 1,
     created: container.created, reused: container.reused,
@@ -190,52 +250,71 @@ export function renderContainer(container: GumContainer): void {
     conversion_ms: converted - start, layout_ms: laid_out - converted,
     svg_ms: svg === undefined ? 0 : performance.now() - laid_out,
   })
-  container.currentSize = fragment.size
-  container.currentFragment = fragment
-  container.stats = stats
-  publish_snapshot(container)
+  publish_snapshot(container, fragment, stats, svg)
   if (svg !== undefined) container.onRender?.(svg, stats)
 }
 
 // SVG export is lazy and cached until geometry or output options change.
 export function export_svg(container: GumContainer): string {
   if (container.currentSvg !== undefined) return container.currentSvg
-  const fragment = container.currentFragment
-  if (!fragment) return ''
-  return container.currentSvg = render_svg(fragment, {
+  if (!container.currentFragment) return ''
+  return container.currentSvg = to_svg(container, container.currentFragment)
+}
+
+function to_svg(container: GumContainer, fragment: Fragment): string {
+  return render_svg(fragment, {
     background: container.background, title: container.title,
     id_prefix: container.idPrefix, precision: container.precision,
   })
 }
 
-// Preserve binding objects and the map itself unless a committed binding changed.
-export function publish_snapshot(container: GumContainer): void {
-  if (!container.currentFragment || !container.stats) return
+// Keep stable DOM bindings out of React's context update path.
+function retain_map<K, V>(old: ReadonlyMap<K, V>, next: Map<K, V>): ReadonlyMap<K, V> {
+  if (next.size !== old.size) return next
+  for (const [key, value] of next) if (old.get(key) !== value) return next
+  return old
+}
+
+// Validate the whole commit before replacing the displayed fragment or export.
+export function publish_snapshot(container: GumContainer, source = container.currentFragment,
+  stats = container.stats, svg?: string): void {
+  if (!source || !stats) return
   const previous = container.snapshot
+  let targets = container.targets
   let bindings = previous?.bindings ?? new Map<string, GumBindings>()
   if (container.bindings_dirty) {
+    const hits = new Map<HitRef, HitRef>()
     const next = new Map<string, GumBindings>()
     const visit = (node: GumHostChild) => {
       if (node.kind === 'text') return
-      const entries = Object.entries(node.props).filter(([key]) => is_binding_prop(key))
-      if (entries.length) {
-        const old = bindings.get(node.source_key)
-        const same = old && Object.keys(old).length === entries.length
-          && entries.every(([key, value]) => Object.is(old[key], value))
-        next.set(node.source_key, same ? old : Object.freeze(Object.fromEntries(entries)))
+      if (node.target) {
+        node.events ??= new HitRef(node.props as HitProps)
+        hits.set(node.target, node.events)
       }
+      if (node.bindings === undefined) {
+        const entries = Object.entries(node.props).filter(([key]) => is_binding_prop(key))
+        node.bindings = entries.length ? Object.freeze(Object.fromEntries(entries)) : null
+      }
+      if (node.bindings) next.set(node.source_key, node.bindings)
       node.children.forEach(visit)
     }
     container.rootChildren.forEach(visit)
-    if (next.size !== bindings.size || [...next].some(([key, value]) => bindings.get(key) !== value)) bindings = next
+    targets = retain_map(targets, hits)
+    bindings = retain_map(bindings, next)
   }
   container.bindings_dirty = false
-  if (previous?.fragment === container.currentFragment && previous.bindings === bindings
-    && previous.stats === container.stats) return
+  const same = previous?.stats === stats && targets === container.targets
+  if (same && previous.bindings === bindings) return
+  const fragment = same ? previous.fragment : bind_hits(source, targets)
+  container.targets = targets
+  container.currentSize = fragment.size
+  container.currentFragment = fragment
+  container.currentSvg = stats === container.stats ? container.currentSvg : svg
+  container.stats = stats
   const { textMode, background, title, idPrefix, precision } = container
   container.snapshot = Object.freeze({ revision: (previous?.revision ?? 0) + 1,
-    fragment: container.currentFragment, bindings,
-    options: Object.freeze({ textMode, background, title, idPrefix, precision }), stats: container.stats,
+    fragment, bindings,
+    options: Object.freeze({ textMode, background, title, idPrefix, precision }), stats,
   })
   for (const listener of container.listeners) listener()
 }

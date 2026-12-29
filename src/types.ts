@@ -1,6 +1,6 @@
 import type { GumInteractionProps } from './interaction'
 import type {
-  Element, FontProvider, Fonts, Fragment, OutputPrecision, Size, TextRenderMode, ThemeName,
+  Element, FontProvider, Fonts, Fragment, HitBindings, HitRef, OutputPrecision, Size, TextRenderMode, ThemeName,
 } from '@gum-jsx/core'
 import type { LayoutPass } from '@gum-jsx/core'
 
@@ -39,6 +39,10 @@ export interface GumHostInstance {
   children: GumHostChild[]
   parent: GumHostInstance | GumContainer | null
   element?: Element
+  builtin?: boolean
+  bindings?: GumBindings | null
+  target?: HitRef
+  events?: HitRef
   generation?: number
 }
 
@@ -82,6 +86,7 @@ export interface GumContainer extends GumRenderOptions {
   bindings_dirty: boolean
   currentSize: Size
   currentFragment?: Fragment
+  targets: HitBindings
   stats?: GumRenderStats
   generation: number
   values: WeakMap<object, unknown>
@@ -111,13 +116,16 @@ export function mark_bindings(node: GumHostInstance): void {
 }
 
 // Rebuild changed ancestors while leaving sibling source identities intact.
-export function mark_dirty(node: GumHostChild | GumContainer): void {
+export function mark_dirty(node: GumHostChild | GumContainer, bindings = true): void {
   let current: GumHostChild | GumContainer | null = node
   while (current && 'kind' in current) {
     if (current.kind === 'instance') delete current.element
     current = current.parent
   }
-  if (current) { current.dirty = true; current.bindings_dirty = true }
+  if (current) {
+    current.dirty = true
+    if (bindings) current.bindings_dirty = true
+  }
 }
 
 function isHostInstance(node: GumHostInstance | GumContainer): node is GumHostInstance {

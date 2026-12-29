@@ -201,14 +201,16 @@ propagate from synchronous root calls, and `gum-react` exits unsuccessfully.
 
 ## Repeated updates
 
-Unchanged host subtrees retain their core elements and can reuse the shared layout
-pass. React keys preserve sibling identity across reordering. Treat data props,
-element-valued props, and callback captures as immutable; replace changed values
-and memoize stable arrays or records. Mutating an object in place does not request
-an update. Construction callbacks are not called again solely because a parent
-rerenders. Host `onX` bindings and refs are kept out of core source data; attaching
-events to SVG output does not invalidate geometry. Binding changes publish a new
-snapshot with the same fragment and matching committed handlers.
+React keys preserve sibling identity across reordering. Built-in primitives
+reuse core elements for equal arrays and plain records, including fresh
+`px()` values and alignment pairs. Keep large inputs stable to skip comparison.
+Replace changed values. Mutating them in place does not request an update.
+
+DOM handlers such as `onClick` update bindings on the same fragment. Replacing
+a Gum callback such as `click` or `hover` on an active built-in target publishes
+a new fragment view with shared geometry and hit index. Existing views keep
+their callbacks. Adding, removing or disabling a target can require layout.
+Custom constructors still receive the callbacks during construction.
 
 Update children and configuration together with the second `render` argument:
 
@@ -247,8 +249,8 @@ binding-only commit the geometry counters are zero.
 These callbacks are for observation; avoid feeding each sample straight back into
 the scene being measured. Browser paint is outside the recorded stage timings.
 
-The [replay lab](example/README.md) provides a browser scene and a headless benchmark
-for iterating on interactive rendering.
+See the [replay lab](example/README.md) and [update benchmarks](test/results/updates.md)
+for measurements of interactive updates and SVG export.
 
 ## Fonts and emoji
 
